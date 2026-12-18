@@ -90,7 +90,8 @@ class TestStaticSecurity(unittest.TestCase):
         routes = re.findall(r'@app\.route\("(/api/[^"]+)"[^\n]*\)\n@require_token', src)
         self.assertEqual(
             sorted(routes),
-            sorted(["/api/tools", "/api/external", "/api/report", "/api/search", "/api/photo", "/api/astronomy"]),
+            sorted(["/api/tools", "/api/external", "/api/report", "/api/search",
+                    "/api/search/stream", "/api/photo", "/api/astronomy"]),
         )
 
 
