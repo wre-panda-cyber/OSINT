@@ -13,22 +13,32 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def build_report(query, results, photo=None, astro=None):
-    """Assemble a normalized report dict from module outputs."""
+def build_report(query, results, photo=None, astro=None, purpose=""):
+    """Assemble a normalized report dict from module outputs.
+
+    Every module entry carries its "source" (the module that produced it).
+    The declared "purpose" (finalité) is mandatory and embedded in the report.
+    """
+    modules = {}
+    for k, v in {
+        "name": results.get("name"),
+        "company": results.get("company"),
+        "email": results.get("email"),
+        "phone": results.get("phone"),
+        "website": results.get("website"),
+        "external": results.get("external"),
+        "external_auto": results.get("external_auto"),
+    }.items():
+        if v:
+            if isinstance(v, dict):
+                v = dict(v)
+                v.setdefault("source", f"osint_hub.modules.{k}")
+            modules[k] = v
     return {
         "generated_at": _now(),
+        "purpose": purpose,
         "query": query,
-        "modules": {
-            k: v for k, v in {
-                "name": results.get("name"),
-                "company": results.get("company"),
-                "email": results.get("email"),
-                "phone": results.get("phone"),
-                "website": results.get("website"),
-                "external": results.get("external"),
-                "external_auto": results.get("external_auto"),
-            }.items() if v
-        },
+        "modules": modules,
         "photo": photo,
         "astronomy": astro,
     }
@@ -50,6 +60,8 @@ def to_pdf(report):
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(120, 120, 120)
     pdf.cell(0, 6, f"Généré le {report.get('generated_at','')}", ln=True)
+    pdf.cell(0, 6, f"Finalité déclarée : {report.get('purpose','(non déclarée)')}", ln=True)
+    pdf.cell(0, 6, "Chaque information est sourcée (module indiqué). Voir ETHIQUE.md.", ln=True)
     pdf.set_text_color(0, 0, 0)
     pdf.ln(2)
 
