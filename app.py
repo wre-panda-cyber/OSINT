@@ -15,7 +15,7 @@ from functools import wraps
 
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
-from osint_hub import core, report
+from osint_hub import audit, core, report
 from osint_hub.modules import (
     astronomy,
     company_osint,
@@ -37,6 +37,23 @@ os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 def _api_token():
     """Secret token read from the environment at each request (never in code)."""
     return os.environ.get("OSINT_HUB_TOKEN", "")
+
+
+# Person-search modules are DISABLED by default (ethical perimeter, see ETHIQUE.md).
+# Enable explicitly with OSINT_HUB_ENABLE_PERSON_MODULES=1 (activation is logged).
+PERSON_MODULES = ("name", "company", "email", "phone")
+PERSON_TOOLS = ("sherlock", "maigret", "socialscan", "instaloader",
+                "holehe", "h8mail", "phoneinfoga")
+
+
+def person_modules_enabled():
+    return os.environ.get("OSINT_HUB_ENABLE_PERSON_MODULES", "0") == "1"
+
+
+if person_modules_enabled():
+    print("⚠️  Modules de recherche de personnes ACTIVÉS (OSINT_HUB_ENABLE_PERSON_MODULES=1) — "
+          "usage réservé à un cadre légal strict, voir ETHIQUE.md.")
+    audit.log_event("person_modules_enabled", modules=list(PERSON_MODULES))
 
 
 def require_token(f):
@@ -75,6 +92,7 @@ def index():
         "index.html",
         tools=list_tools(),
         categories=list_categories(),
+        person_modules_enabled=person_modules_enabled(),
     )
 
 
@@ -98,6 +116,10 @@ def api_external():
     value = (data.get("value") or "").strip()
     if not tool_id or not value:
         return jsonify({"ok": False, "error": "Paramètres tool et value requis."}), 400
+    if tool_id in PERSON_TOOLS and not person_modules_enabled():
+        audit.log_event("person_tool_blocked", tool=tool_id)
+        return jsonify({"ok": False, "error": "Outil de recherche de personnes désactivé "
+                        "(OSINT_HUB_ENABLE_PERSON_MODULES=1 requis, voir ETHIQUE.md)."}), 403
     started = time.time()
     result = external_tools.run(tool_id, value)
     result["elapsed_ms"] = int((time.time() - started) * 1000)
@@ -114,7 +136,11 @@ def api_report():
     results = data.get("results") or {}
     photo = data.get("photo")
     astro = data.get("astronomy")
-    rep = report.build_report(query, results, photo=photo, astro=astro)
+    purpose = (data.get("purpose") or "").strip()
+    if not purpose:
+        return jsonify({"ok": False, "error": "Champ 'purpose' (finalité) obligatoire pour tout export."}), 400
+    rep = report.build_report(query, results, photo=photo, astro=astro, purpose=purpose)
+    audit.log_event("report_export", format=fmt, modules=sorted((rep.get("modules") or {}).keys()))
     if fmt == "pdf":
         try:
             pdf_bytes = report.to_pdf(rep)
@@ -165,18 +191,24 @@ def api_search():
     if not target["has_any"]:
         return jsonify({"ok": False, "error": "Aucun critère de recherche fourni."}), 400
 
+    enabled = person_modules_enabled()
     results = {"query": target, "started_at": datetime.now(timezone.utc).isoformat()}
+    if not enabled:
+        results["disabled_modules"] = {
+            m: "désactivé par défaut — OSINT_HUB_ENABLE_PERSON_MODULES=1 requis (voir ETHIQUE.md)"
+            for m in PERSON_MODULES
+        }
 
-    if target["name_full"]:
+    if target["name_full"] and enabled:
         results["name"] = _run_module(name_osint, target["name_full"])
         results["company"] = _run_module(company_osint, target["name_full"])
-    if target["email"]:
+    if target["email"] and enabled:
         results["email"] = _run_module(email_osint, target["email"])
-    if target["phone"]:
+    if target["phone"] and enabled:
         results["phone"] = _run_module(phone_osint, target["phone"])
     if target["website"]:
         results["website"] = _run_module(web_osint, target["website"])
-    if target["username"]:
+    if target["username"] and enabled:
         results.setdefault("name", _run_module(name_osint, target["username"]))
 
     # Auto-run real OSINT CLI tools when available, using the best target for each.
@@ -184,26 +216,39 @@ def api_search():
     results["external_auto"] = {}
     username_for_cli = target["username"] or (target["name_full"].split()[-1].lower()
                                                 if target["name_full"] else "")
-    if username_for_cli:
+    if username_for_cli and enabled:
         for tool_id in ("sherlock", "maigret", "socialscan", "instaloader"):
             if avail.get(tool_id):
                 results["external_auto"][tool_id] = external_tools.run(tool_id, username_for_cli)
-    if target["email"]:
+    if target["email"] and enabled:
         for tool_id in ("holehe", "h8mail"):
             if avail.get(tool_id):
                 results["external_auto"][tool_id] = external_tools.run(tool_id, target["email"])
-    if target["phone"] and avail.get("phoneinfoga"):
+    if target["phone"] and enabled and avail.get("phoneinfoga"):
         results["external_auto"]["phoneinfoga"] = external_tools.run("phoneinfoga", target["phone"])
     if target["website"] and avail.get("dnstwist"):
         results["external_auto"]["dnstwist"] = external_tools.run("dnstwist", target["website"])
 
     results["finished_at"] = datetime.now(timezone.utc).isoformat()
+    audit.log_event(
+        "search",
+        modules=sorted(k for k in results if k not in ("query", "started_at", "finished_at",
+                                                        "disabled_modules", "external_auto")),
+        external=sorted(results.get("external_auto", {})),
+        result_counts={k: (len(v) if isinstance(v, (list, dict)) else 1)
+                       for k, v in results.items() if k not in ("query", "disabled_modules")},
+        person_modules=enabled,
+    )
     return jsonify({"ok": True, "results": results})
 
 
 @app.route("/api/photo", methods=["POST"])
 @require_token
 def api_photo():
+    if not person_modules_enabled():
+        audit.log_event("photo_blocked")
+        return jsonify({"ok": False, "error": "Module photo désactivé par défaut "
+                        "(OSINT_HUB_ENABLE_PERSON_MODULES=1 requis, voir ETHIQUE.md)."}), 403
     if "photo" not in request.files:
         return jsonify({"ok": False, "error": "Aucune photo reçue."}), 400
     file = request.files["photo"]

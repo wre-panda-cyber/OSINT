@@ -119,6 +119,15 @@
       ⚖️ Usage éthique &amp; légal uniquement —
       <a href="https://github.com/wre-panda-cyber/OSINT/blob/vibe/osint-hub-002524/ETHIQUE.md">ETHIQUE.md</a>
     </div>
+    {% if person_modules_enabled %}
+    <div class="ethics-banner" style="margin:0;padding:6px 10px;font-size:12px;background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.5);color:#fca5a5">
+      ⚠️ Modules de recherche de personnes ACTIVÉS (OSINT_HUB_ENABLE_PERSON_MODULES=1) — activation journalisée, cadre légal strict requis.
+    </div>
+    {% else %}
+    <div class="ethics-banner" style="margin:0;padding:6px 10px;font-size:12px">
+      🔒 Modules « personnes » désactivés par défaut (voir ETHIQUE.md).
+    </div>
+    {% endif %}
     <span class="pill">🔍 {{ tools|length }} outils intégrés</span>
     <span class="pill">Ⓒ usage éthique & légal uniquement</span>
     <input id="apiToken" type="password" placeholder="Jeton API (OSINT_HUB_TOKEN)"
@@ -191,6 +200,8 @@
   <section id="tab-results">
     <div id="resultsIntro" class="muted">Aucune recherche lancée. Renseignez au moins un critère puis cliquez sur « Lancer la recherche ».</div>
     <div class="btn-row" id="exportRow" style="display:none">
+      <input id="purpose" type="text" placeholder="Finalité de l'investigation (obligatoire pour l'export)"
+             style="flex:2;min-width:220px" title="Champ obligatoire : finalité déclarée, intégrée au rapport">
       <button class="ghost" id="exportJson">⬇ Exporter rapport (JSON)</button>
       <button class="ghost" id="exportPdf">⬇ Exporter rapport (PDF)</button>
     </div>
@@ -709,7 +720,9 @@ function renderExternal(res){
 function exportPayload(){
   const query={ first_name:val('first_name'), last_name:val('last_name'), phone:val('phone'), email:val('email'), website:val('website'), username:val('username') };
   const name_full=[query.first_name,query.last_name].filter(Boolean).join(' '); query.name_full=name_full;
-  return { query, results: lastResults||{}, photo: lastPhoto, astronomy: lastAstro };
+  const purpose=(document.getElementById('purpose').value||'').trim();
+  if(!purpose){ alert('Finalité obligatoire : renseignez le champ « Finalité de l\'investigation » avant d\'exporter.'); throw new Error('purpose required'); }
+  return { query, results: lastResults||{}, photo: lastPhoto, astronomy: lastAstro, purpose };
 }
 function downloadBlob(blob, filename){
   const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
