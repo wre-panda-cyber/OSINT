@@ -205,6 +205,7 @@
              style="flex:2;min-width:220px" title="Champ obligatoire : finalité déclarée, intégrée au rapport">
       <button class="ghost" id="exportJson">⬇ Exporter rapport (JSON)</button>
       <button class="ghost" id="exportPdf">⬇ Exporter rapport (PDF)</button>
+      <button class="ghost" id="exportHtml" title="Fichier HTML unique, autonome, ouvrable hors ligne (ex. Safari sur iPad)">⬇ Exporter rapport (HTML hors ligne)</button>
     </div>
     <div class="results" id="results"></div>
   </section>
@@ -761,6 +762,11 @@ document.getElementById('exportPdf').onclick=async()=>{
   const r=await apiFetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...exportPayload(),format:'pdf'})});
   if(!r.ok){ const t=await r.text(); alert('Échec export PDF: '+t); return; }
   downloadBlob(await r.blob(),'osint_report.pdf');
+};
+document.getElementById('exportHtml').onclick=async()=>{
+  const r=await apiFetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...exportPayload(),format:'html'})});
+  if(!r.ok){ const t=await r.text(); alert('Échec export HTML: '+t); return; }
+  downloadBlob(await r.blob(),'osint_report.html');
 };
 const _origRender=renderSearchResults;
 renderSearchResults=function(res){ lastResults=res; document.getElementById('exportRow').style.display='flex'; _origRender(res); };

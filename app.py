@@ -142,6 +142,11 @@ def api_report():
         return jsonify({"ok": False, "error": "Champ 'purpose' (finalité) obligatoire pour tout export."}), 400
     rep = report.build_report(query, results, photo=photo, astro=astro, purpose=purpose)
     audit.log_event("report_export", format=fmt, modules=sorted((rep.get("modules") or {}).keys()))
+    if fmt == "html":
+        from flask import Response
+        resp = Response(report.to_html(rep), mimetype="text/html; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="osint_report.html"'
+        return resp
     if fmt == "pdf":
         try:
             pdf_bytes = report.to_pdf(rep)

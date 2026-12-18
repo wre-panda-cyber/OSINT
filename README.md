@@ -94,12 +94,26 @@ pertinente.
 
 | Endpoint | Méthode | Body | Description |
 |---|---|---|---|
-| `/api/search` | POST | `{first_name,last_name,phone,email,website,username}` | Recherche multi-modules + outils CLI auto |
+| `/api/search` | POST | `{first_name,last_name,phone,email,website,username}` | Recherche multi-modules parallèle + outils CLI auto |
+| `/api/search/stream` | GET | mêmes champs en query string + `token` | Progression temps réel (SSE) par source |
 | `/api/photo` | POST | `multipart/form-data` champ `photo` | Analyse EXIF/GPS |
 | `/api/astronomy` | POST | `{lat,lon,date?}` | Positions & horaires des astres |
 | `/api/external` | POST | `{tool,value}` | Exécute un outil CLI individuel |
-| `/api/report` | POST | `{format:json\|pdf, query, results, photo?, astronomy?}` | Télécharge le rapport |
+| `/api/report` | POST | `{format:json\|pdf\|html, query, results, photo?, astronomy?, purpose}` | Télécharge le rapport (`purpose` obligatoire) |
 | `/api/tools` | GET | — | Catalogue + disponibilité des outils |
+
+## 💻 Mac / iPad / hors ligne
+
+- **Sur Mac (ou tout poste avec Python)** : lancer `python app.py` puis ouvrir
+  `http://127.0.0.1:5000` — toutes les recherches y sont possibles (elles
+  nécessitent impérativement le réseau).
+- **Sur iPad** : le serveur Python n'y tourne pas. L'iPad sert uniquement à
+  **consulter les rapports exportés** : choisissez « Exporter rapport (HTML hors
+  ligne) » — le fichier `osint_report.html` est **autonome** (CSS inline, polices
+  système, aucun CDN ni ressource distante) et s'ouvre dans Safari **sans
+  connexion**.
+- **Hors ligne** : aucune recherche n'est possible (toutes les sources sont
+  distantes). Seule la lecture des rapports HTML exportés fonctionne sans réseau.
 
 ## Architecture
 
