@@ -4,6 +4,7 @@ __pycache__/
 venv/
 env/
 uploads/
+logs/
 *.log
 .env
 
@@ -24,3 +25,4 @@ db.sqlite3
 .vscode/
 *.swp
 *.swo
+cache/

@@ -119,6 +119,15 @@
       ⚖️ Usage éthique &amp; légal uniquement —
       <a href="https://github.com/wre-panda-cyber/OSINT/blob/vibe/osint-hub-002524/ETHIQUE.md">ETHIQUE.md</a>
     </div>
+    {% if person_modules_enabled %}
+    <div class="ethics-banner" style="margin:0;padding:6px 10px;font-size:12px;background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.5);color:#fca5a5">
+      ⚠️ Modules de recherche de personnes ACTIVÉS (OSINT_HUB_ENABLE_PERSON_MODULES=1) — activation journalisée, cadre légal strict requis.
+    </div>
+    {% else %}
+    <div class="ethics-banner" style="margin:0;padding:6px 10px;font-size:12px">
+      🔒 Modules « personnes » désactivés par défaut (voir ETHIQUE.md).
+    </div>
+    {% endif %}
     <span class="pill">🔍 {{ tools|length }} outils intégrés</span>
     <span class="pill">Ⓒ usage éthique & légal uniquement</span>
     <input id="apiToken" type="password" placeholder="Jeton API (OSINT_HUB_TOKEN)"
@@ -190,7 +199,10 @@
   <!-- Results tab -->
   <section id="tab-results">
     <div id="resultsIntro" class="muted">Aucune recherche lancée. Renseignez au moins un critère puis cliquez sur « Lancer la recherche ».</div>
+    <div id="searchProgress" style="display:none;margin:8px 0;font-size:12px"></div>
     <div class="btn-row" id="exportRow" style="display:none">
+      <input id="purpose" type="text" placeholder="Finalité de l'investigation (obligatoire pour l'export)"
+             style="flex:2;min-width:220px" title="Champ obligatoire : finalité déclarée, intégrée au rapport">
       <button class="ghost" id="exportJson">⬇ Exporter rapport (JSON)</button>
       <button class="ghost" id="exportPdf">⬇ Exporter rapport (PDF)</button>
     </div>
@@ -336,11 +348,35 @@ async function runSearch(){
   const old=btn.textContent; btn.innerHTML='<span class="spinner"></span> Recherche en cours...';
   document.getElementById('resultsIntro').classList.add('hidden');
   const out=document.getElementById('results'); out.innerHTML='';
+  const prog=document.getElementById('searchProgress');
+  const stateLabel={pending:'⏳ en attente',running:'▶ en cours',done:'✅ terminé',error:'❌ erreur',cached:'💾 cache'};
+  const renderProg=sources=>{ prog.style.display='block'; prog.innerHTML='<b>Sources :</b> '+
+    sources.map(s=>`<span class="badge" style="margin:2px">${s.source||s}: ${stateLabel[s.state]||s.state}</span>`).join(''); };
   try{
-    const r=await apiFetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const j=await r.json();
-    if(!j.ok){ out.innerHTML=errBox(j.error||'Erreur'); return; }
-    renderSearchResults(j.results);
+    if(window.EventSource && apiToken()){
+      const qs=new URLSearchParams(body).toString();
+      const es=new EventSource(`/api/search/stream?${qs}&token=${encodeURIComponent(apiToken())}`);
+      let final=null;
+      es.onmessage=ev=>{
+        const m=JSON.parse(ev.data);
+        if(m.type==='start'){ renderProg(m.sources.map(k=>({source:k,state:'pending'}))); }
+        if(m.type==='progress'){
+          const cur=prog._srcs||{}; cur[m.source]=m.state; prog._srcs=cur;
+          renderProg(Object.entries(cur).map(([source,state])=>({source,state})));
+        }
+        if(m.type==='final'){ final=m; es.close(); }
+      };
+      es.onerror=()=>{ es.close(); if(!final){ apiFetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).then(j=>{ if(j.ok) renderSearchResults(j.results); else out.innerHTML=errBox(j.error||'Erreur'); }).catch(e=>out.innerHTML=errBox(e.message)); } };
+      await new Promise(res=>{ const t=setInterval(()=>{ if(final){clearInterval(t);res();} },200); setTimeout(()=>{clearInterval(t);res();},120000); });
+      if(final && final.ok){ renderSearchResults(final.results); prog._srcs=final.sources.reduce((a,s)=>(a[s.source]=s.state,a),{}); renderProg(final.sources); }
+      else if(!final){ /* fallback déjà géré par onerror */ }
+    } else {
+      const r=await apiFetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const j=await r.json();
+      if(!j.ok){ out.innerHTML=errBox(j.error||'Erreur'); return; }
+      renderSearchResults(j.results);
+      if(j.sources){ prog._srcs={}; j.sources.forEach(s=>prog._srcs[s.source]=s.state); renderProg(j.sources); }
+    }
   }catch(e){ out.innerHTML=errBox(e.message); }
   finally{ btn.disabled=false; btn.textContent=old; }
 }
@@ -709,7 +745,9 @@ function renderExternal(res){
 function exportPayload(){
   const query={ first_name:val('first_name'), last_name:val('last_name'), phone:val('phone'), email:val('email'), website:val('website'), username:val('username') };
   const name_full=[query.first_name,query.last_name].filter(Boolean).join(' '); query.name_full=name_full;
-  return { query, results: lastResults||{}, photo: lastPhoto, astronomy: lastAstro };
+  const purpose=(document.getElementById('purpose').value||'').trim();
+  if(!purpose){ alert('Finalité obligatoire : renseignez le champ « Finalité de l\'investigation » avant d\'exporter.'); throw new Error('purpose required'); }
+  return { query, results: lastResults||{}, photo: lastPhoto, astronomy: lastAstro, purpose };
 }
 function downloadBlob(blob, filename){
   const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
