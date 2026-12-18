@@ -8,6 +8,7 @@ Run locally:  python app.py   -> http://127.0.0.1:5000
 
 import hmac
 import io
+import json
 import os
 import time
 from datetime import datetime, timezone
@@ -15,7 +16,7 @@ from functools import wraps
 
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
-from osint_hub import core, report
+from osint_hub import audit, cache, core, orchestrator, report
 from osint_hub.modules import (
     astronomy,
     company_osint,
@@ -37,6 +38,23 @@ os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 def _api_token():
     """Secret token read from the environment at each request (never in code)."""
     return os.environ.get("OSINT_HUB_TOKEN", "")
+
+
+# Person-search modules are DISABLED by default (ethical perimeter, see ETHIQUE.md).
+# Enable explicitly with OSINT_HUB_ENABLE_PERSON_MODULES=1 (activation is logged).
+PERSON_MODULES = ("name", "company", "email", "phone")
+PERSON_TOOLS = ("sherlock", "maigret", "socialscan", "instaloader",
+                "holehe", "h8mail", "phoneinfoga")
+
+
+def person_modules_enabled():
+    return os.environ.get("OSINT_HUB_ENABLE_PERSON_MODULES", "0") == "1"
+
+
+if person_modules_enabled():
+    print("⚠️  Modules de recherche de personnes ACTIVÉS (OSINT_HUB_ENABLE_PERSON_MODULES=1) — "
+          "usage réservé à un cadre légal strict, voir ETHIQUE.md.")
+    audit.log_event("person_modules_enabled", modules=list(PERSON_MODULES))
 
 
 def require_token(f):
@@ -75,6 +93,7 @@ def index():
         "index.html",
         tools=list_tools(),
         categories=list_categories(),
+        person_modules_enabled=person_modules_enabled(),
     )
 
 
@@ -98,6 +117,10 @@ def api_external():
     value = (data.get("value") or "").strip()
     if not tool_id or not value:
         return jsonify({"ok": False, "error": "Paramètres tool et value requis."}), 400
+    if tool_id in PERSON_TOOLS and not person_modules_enabled():
+        audit.log_event("person_tool_blocked", tool=tool_id)
+        return jsonify({"ok": False, "error": "Outil de recherche de personnes désactivé "
+                        "(OSINT_HUB_ENABLE_PERSON_MODULES=1 requis, voir ETHIQUE.md)."}), 403
     started = time.time()
     result = external_tools.run(tool_id, value)
     result["elapsed_ms"] = int((time.time() - started) * 1000)
@@ -114,7 +137,16 @@ def api_report():
     results = data.get("results") or {}
     photo = data.get("photo")
     astro = data.get("astronomy")
-    rep = report.build_report(query, results, photo=photo, astro=astro)
+    purpose = (data.get("purpose") or "").strip()
+    if not purpose:
+        return jsonify({"ok": False, "error": "Champ 'purpose' (finalité) obligatoire pour tout export."}), 400
+    rep = report.build_report(query, results, photo=photo, astro=astro, purpose=purpose)
+    audit.log_event("report_export", format=fmt, modules=sorted((rep.get("modules") or {}).keys()))
+    if fmt == "html":
+        from flask import Response
+        resp = Response(report.to_html(rep), mimetype="text/html; charset=utf-8")
+        resp.headers["Content-Disposition"] = 'attachment; filename="osint_report.html"'
+        return resp
     if fmt == "pdf":
         try:
             pdf_bytes = report.to_pdf(rep)
@@ -132,24 +164,6 @@ def api_report():
     return resp
 
 
-def _run_module(module, query, **extra):
-    """Invoke a module search function with basic error isolation."""
-    started = time.time()
-    try:
-        result = module.search(query, **extra) if extra else module.search(query)
-        result = result or {}
-        result.setdefault("module", module.__name__.split(".")[-1])
-        result.setdefault("ok", True)
-    except Exception as exc:  # noqa: BLE001 - module isolation
-        result = {
-            "module": module.__name__.split(".")[-1],
-            "ok": False,
-            "error": str(exc),
-        }
-    result["elapsed_ms"] = int((time.time() - started) * 1000)
-    return result
-
-
 @app.route("/api/search", methods=["POST"])
 @require_token
 def api_search():
@@ -165,45 +179,139 @@ def api_search():
     if not target["has_any"]:
         return jsonify({"ok": False, "error": "Aucun critère de recherche fourni."}), 400
 
-    results = {"query": target, "started_at": datetime.now(timezone.utc).isoformat()}
+    enabled = person_modules_enabled()
+    results, sources = _run_search(target, enabled)
+    audit.log_event(
+        "search",
+        modules=sorted(k for k in results if k not in ("query", "started_at", "finished_at",
+                                                        "disabled_modules", "external_auto")),
+        external=sorted(results.get("external_auto", {})),
+        result_counts={k: (len(v) if isinstance(v, (list, dict)) else 1)
+                       for k, v in results.items() if k not in ("query", "disabled_modules")},
+        person_modules=enabled,
+    )
+    return jsonify({"ok": True, "results": results, "sources": sources})
 
-    if target["name_full"]:
-        results["name"] = _run_module(name_osint, target["name_full"])
-        results["company"] = _run_module(company_osint, target["name_full"])
-    if target["email"]:
-        results["email"] = _run_module(email_osint, target["email"])
-    if target["phone"]:
-        results["phone"] = _run_module(phone_osint, target["phone"])
+
+def _build_jobs(target, enabled):
+    """Build the parallel job list for a normalized target."""
+    jobs = []
     if target["website"]:
-        results["website"] = _run_module(web_osint, target["website"])
-    if target["username"]:
-        results.setdefault("name", _run_module(name_osint, target["username"]))
+        jobs.append({"key": "website", "module": "web_osint", "fn": web_osint.search,
+                     "args": [target["website"]], "cacheable": True,
+                     "cache_key": cache.make_key("web_osint", target["website"])})
+    if enabled:
+        if target["name_full"]:
+            jobs.append({"key": "name", "module": "name_osint", "fn": name_osint.search,
+                         "args": [target["name_full"]], "cacheable": False})
+            jobs.append({"key": "company", "module": "company_osint", "fn": company_osint.search,
+                         "args": [target["name_full"]], "cacheable": False})
+        if target["email"]:
+            jobs.append({"key": "email", "module": "email_osint", "fn": email_osint.search,
+                         "args": [target["email"]], "cacheable": False})
+        if target["phone"]:
+            jobs.append({"key": "phone", "module": "phone_osint", "fn": phone_osint.search,
+                         "args": [target["phone"]], "cacheable": False})
+        if target["username"] and not target["name_full"]:
+            jobs.append({"key": "name", "module": "name_osint", "fn": name_osint.search,
+                         "args": [target["username"]], "cacheable": False})
 
-    # Auto-run real OSINT CLI tools when available, using the best target for each.
     avail = external_tools.availability()
-    results["external_auto"] = {}
     username_for_cli = target["username"] or (target["name_full"].split()[-1].lower()
                                                 if target["name_full"] else "")
-    if username_for_cli:
+    ext_jobs = []
+    if username_for_cli and enabled:
         for tool_id in ("sherlock", "maigret", "socialscan", "instaloader"):
             if avail.get(tool_id):
-                results["external_auto"][tool_id] = external_tools.run(tool_id, username_for_cli)
-    if target["email"]:
+                ext_jobs.append((tool_id, username_for_cli, False))
+    if target["email"] and enabled:
         for tool_id in ("holehe", "h8mail"):
             if avail.get(tool_id):
-                results["external_auto"][tool_id] = external_tools.run(tool_id, target["email"])
-    if target["phone"] and avail.get("phoneinfoga"):
-        results["external_auto"]["phoneinfoga"] = external_tools.run("phoneinfoga", target["phone"])
+                ext_jobs.append((tool_id, target["email"], False))
+    if target["phone"] and enabled and avail.get("phoneinfoga"):
+        ext_jobs.append(("phoneinfoga", target["phone"], False))
     if target["website"] and avail.get("dnstwist"):
-        results["external_auto"]["dnstwist"] = external_tools.run("dnstwist", target["website"])
+        ext_jobs.append(("dnstwist", target["website"], True))
+    for tool_id, value, cacheable in ext_jobs:
+        jobs.append({"key": f"external_auto.{tool_id}", "module": f"external:{tool_id}",
+                     "fn": external_tools.run, "args": [tool_id, value],
+                     "cacheable": cacheable,
+                     "cache_key": cache.make_key(f"external:{tool_id}", value) if cacheable else None})
+    return jobs
 
+
+def _run_search(target, enabled, on_progress=None):
+    results = {"query": target, "started_at": datetime.now(timezone.utc).isoformat()}
+    if not enabled:
+        results["disabled_modules"] = {
+            m: "désactivé par défaut — OSINT_HUB_ENABLE_PERSON_MODULES=1 requis (voir ETHIQUE.md)"
+            for m in PERSON_MODULES
+        }
+    jobs = _build_jobs(target, enabled)
+    out, states = orchestrator.run_jobs(jobs, on_progress=on_progress)
+    for key, res in out.items():
+        if key.startswith("external_auto."):
+            results.setdefault("external_auto", {})[key.split(".", 1)[1]] = res
+        else:
+            results[key] = res
+    sources = [{"source": k, "state": s} for k, s in states.items()]
     results["finished_at"] = datetime.now(timezone.utc).isoformat()
-    return jsonify({"ok": True, "results": results})
+    return results, sources
+
+
+@app.route("/api/search/stream")
+@require_token
+def api_search_stream():
+    """SSE variant of /api/search: emits per-source progress then the final payload."""
+    from flask import Response
+    target = core.normalize_target(
+        first_name=request.args.get("first_name", ""),
+        last_name=request.args.get("last_name", ""),
+        phone=request.args.get("phone", ""),
+        email=request.args.get("email", ""),
+        website=request.args.get("website", ""),
+        username=request.args.get("username", ""),
+    )
+    if not target["has_any"]:
+        return jsonify({"ok": False, "error": "Aucun critère de recherche fourni."}), 400
+    enabled = person_modules_enabled()
+
+    def gen():
+        import queue
+        import threading
+
+        def emit(obj):
+            return f"data: {json.dumps(obj, ensure_ascii=False)}\n\n"
+
+        q = queue.Queue()
+        holder = {}
+
+        def work():
+            holder["data"] = _run_search(target, enabled,
+                                         on_progress=lambda k, s: q.put({"type": "progress",
+                                                                            "source": k, "state": s}))
+            q.put(None)
+
+        yield emit({"type": "start", "sources": [j["key"] for j in _build_jobs(target, enabled)]})
+        threading.Thread(target=work, daemon=True).start()
+        while True:
+            item = q.get()
+            if item is None:
+                break
+            yield emit(item)
+        results, sources = holder["data"]
+        yield emit({"type": "final", "ok": True, "results": results, "sources": sources})
+
+    return Response(gen(), mimetype="text/event-stream")
 
 
 @app.route("/api/photo", methods=["POST"])
 @require_token
 def api_photo():
+    if not person_modules_enabled():
+        audit.log_event("photo_blocked")
+        return jsonify({"ok": False, "error": "Module photo désactivé par défaut "
+                        "(OSINT_HUB_ENABLE_PERSON_MODULES=1 requis, voir ETHIQUE.md)."}), 403
     if "photo" not in request.files:
         return jsonify({"ok": False, "error": "Aucune photo reçue."}), 400
     file = request.files["photo"]

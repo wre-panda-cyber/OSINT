@@ -13,22 +13,32 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def build_report(query, results, photo=None, astro=None):
-    """Assemble a normalized report dict from module outputs."""
+def build_report(query, results, photo=None, astro=None, purpose=""):
+    """Assemble a normalized report dict from module outputs.
+
+    Every module entry carries its "source" (the module that produced it).
+    The declared "purpose" (finalité) is mandatory and embedded in the report.
+    """
+    modules = {}
+    for k, v in {
+        "name": results.get("name"),
+        "company": results.get("company"),
+        "email": results.get("email"),
+        "phone": results.get("phone"),
+        "website": results.get("website"),
+        "external": results.get("external"),
+        "external_auto": results.get("external_auto"),
+    }.items():
+        if v:
+            if isinstance(v, dict):
+                v = dict(v)
+                v.setdefault("source", f"osint_hub.modules.{k}")
+            modules[k] = v
     return {
         "generated_at": _now(),
+        "purpose": purpose,
         "query": query,
-        "modules": {
-            k: v for k, v in {
-                "name": results.get("name"),
-                "company": results.get("company"),
-                "email": results.get("email"),
-                "phone": results.get("phone"),
-                "website": results.get("website"),
-                "external": results.get("external"),
-                "external_auto": results.get("external_auto"),
-            }.items() if v
-        },
+        "modules": modules,
         "photo": photo,
         "astronomy": astro,
     }
@@ -36,6 +46,71 @@ def build_report(query, results, photo=None, astro=None):
 
 def to_json(report):
     return json.dumps(report, ensure_ascii=False, indent=2)
+
+
+def to_html(report):
+    """Render the report as ONE standalone HTML file.
+
+    Offline-friendly: inline CSS, system fonts only, no CDN, no external
+    resource — openable in Safari on iPad with no network connection.
+    """
+    import html as _html
+
+    def esc(v):
+        return _html.escape(str(v))
+
+    parts = [
+        "<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>",
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>",
+        "<title>Rapport OSINT</title>",
+        "<style>",
+        "body{font-family:-apple-system,'Segoe UI',Roboto,sans-serif;margin:0;background:#f6f7f9;color:#111827}",
+        "header{background:#0a0e1a;color:#e5e7eb;padding:18px 22px}",
+        "header h1{margin:0 0 6px;font-size:20px}",
+        "header .meta{color:#94a3b8;font-size:12px}",
+        "main{max-width:900px;margin:0 auto;padding:18px 16px 40px}",
+        ".card{background:#fff;border:1px solid #e5e7eb;border-radius:10px;padding:14px;margin:12px 0}",
+        ".card h2{margin:0 0 8px;font-size:15px;color:#0e7490}",
+        ".src{font-size:11px;color:#6b7280}",
+        "pre{background:#f3f4f6;border-radius:8px;padding:10px;overflow:auto;font-size:12px}",
+        "table{border-collapse:collapse;font-size:13px}td,th{border:1px solid #e5e7eb;padding:4px 8px;text-align:left}",
+        ".warn{background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px;font-size:12px}",
+        "</style></head><body>",
+        f"<header><h1>Rapport d'investigation OSINT</h1>"
+        f"<div class='meta'>Généré le {esc(report.get('generated_at',''))} · "
+        f"Finalité déclarée : {esc(report.get('purpose','(non déclarée)'))}</div></header><main>",
+        "<div class='warn'>⚖️ Document soumis à la charte ETHIQUE.md — sources ouvertes/publiques, "
+        "usage éthique et légal uniquement. Chaque information ci-dessous indique sa source.</div>",
+    ]
+    q = report.get("query") or {}
+    if any(q.get(k) for k in ("name_full", "phone", "email", "website", "username")):
+        parts.append("<div class='card'><h2>Cible</h2><table>")
+        for label, key in (("Nom", "name_full"), ("Téléphone", "phone"), ("Email", "email"),
+                           ("Site", "website"), ("Username", "username")):
+            if q.get(key):
+                parts.append(f"<tr><th>{esc(label)}</th><td>{esc(q[key])}</td></tr>")
+        parts.append("</table></div>")
+    for name, data in (report.get("modules") or {}).items():
+        src = data.get("source", name) if isinstance(data, dict) else name
+        parts.append(f"<div class='card'><h2>{esc(name)}</h2><div class='src'>source : {esc(src)}</div>")
+        if isinstance(data, dict):
+            summ = data.get("summary")
+            if summ:
+                parts.append("<pre>" + esc(json.dumps(summ, ensure_ascii=False, indent=2)) + "</pre>")
+            parts.append("<pre>" + esc(json.dumps(data, ensure_ascii=False, indent=2, default=str)[:4000]) + "</pre>")
+        else:
+            parts.append("<pre>" + esc(json.dumps(data, ensure_ascii=False, default=str)[:4000]) + "</pre>")
+        parts.append("</div>")
+    if report.get("photo"):
+        parts.append("<div class='card'><h2>Photo / EXIF / GPS</h2><pre>"
+                     + esc(json.dumps(report["photo"], ensure_ascii=False, indent=2, default=str)[:4000])
+                     + "</pre></div>")
+    if report.get("astronomy"):
+        parts.append("<div class='card'><h2>Astronomie</h2><pre>"
+                     + esc(json.dumps(report["astronomy"], ensure_ascii=False, indent=2, default=str)[:4000])
+                     + "</pre></div>")
+    parts.append("</main></body></html>")
+    return "".join(parts)
 
 
 def to_pdf(report):
@@ -50,6 +125,8 @@ def to_pdf(report):
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(120, 120, 120)
     pdf.cell(0, 6, f"Généré le {report.get('generated_at','')}", ln=True)
+    pdf.cell(0, 6, f"Finalité déclarée : {report.get('purpose','(non déclarée)')}", ln=True)
+    pdf.cell(0, 6, "Chaque information est sourcée (module indiqué). Voir ETHIQUE.md.", ln=True)
     pdf.set_text_color(0, 0, 0)
     pdf.ln(2)
 
