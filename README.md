@@ -64,7 +64,7 @@ python app.py
 ```
 
 L'application écoute uniquement sur **127.0.0.1**, le mode `debug` est désactivé
-par défaut (`FLASK_DEBUG=1` pour le réactiver), et chaque appel aux routes `/api/*`
+par défaut (`OSINT_HUB_DEBUG=1` pour l'activer localement, avec avertissement), et chaque appel aux routes `/api/*`
 doit porter le jeton `OSINT_HUB_TOKEN` (champ « Jeton API » dans l'interface, ou
 en-tête `X-API-Token` / `Authorization: Bearer …`). Les uploads photo sont limités
 à 10 Mo et doivent être des images (extension + magic bytes vérifiés).
