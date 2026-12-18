@@ -6,10 +6,12 @@ search bar: name / surname, phone, email, website and photo (EXIF/GPS).
 Run locally:  python app.py   -> http://127.0.0.1:5000
 """
 
+import hmac
 import io
 import os
 import time
 from datetime import datetime, timezone
+from functools import wraps
 
 from flask import Flask, jsonify, render_template, request, send_from_directory
 
@@ -27,9 +29,30 @@ from osint_hub.modules import (
 from osint_hub.registry import list_tools, list_categories
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB photo upload cap
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB photo upload cap
 app.config["UPLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "uploads")
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+
+
+def _api_token():
+    """Secret token read from the environment at each request (never in code)."""
+    return os.environ.get("OSINT_HUB_TOKEN", "")
+
+
+def require_token(f):
+    """Require a valid bearer token on /api/* routes (fail closed)."""
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        expected = _api_token()
+        if not expected:
+            return jsonify({"ok": False,
+                            "error": "Auth non configurée : définir la variable d'environnement OSINT_HUB_TOKEN."}), 503
+        auth = request.headers.get("Authorization", "")
+        provided = auth[7:] if auth.startswith("Bearer ") else request.headers.get("X-API-Token", "")
+        if not provided or not hmac.compare_digest(provided, expected):
+            return jsonify({"ok": False, "error": "Jeton absent ou invalide."}), 401
+        return f(*args, **kwargs)
+    return wrapper
 
 
 @app.after_request
@@ -56,6 +79,7 @@ def index():
 
 
 @app.route("/api/tools")
+@require_token
 def api_tools():
     return jsonify({
         "tools": list_tools(),
@@ -66,6 +90,7 @@ def api_tools():
 
 
 @app.route("/api/external", methods=["POST"])
+@require_token
 def api_external():
     """Run a real OSINT CLI tool (sherlock/maigret/holehe/phoneinfoga)."""
     data = request.get_json(silent=True) or {}
@@ -80,6 +105,7 @@ def api_external():
 
 
 @app.route("/api/report", methods=["POST"])
+@require_token
 def api_report():
     """Build and download a report (JSON or PDF) from the last investigation."""
     data = request.get_json(silent=True) or {}
@@ -125,6 +151,7 @@ def _run_module(module, query, **extra):
 
 
 @app.route("/api/search", methods=["POST"])
+@require_token
 def api_search():
     data = request.get_json(silent=True) or {}
     target = core.normalize_target(
@@ -175,6 +202,7 @@ def api_search():
 
 
 @app.route("/api/photo", methods=["POST"])
+@require_token
 def api_photo():
     if "photo" not in request.files:
         return jsonify({"ok": False, "error": "Aucune photo reçue."}), 400
@@ -183,8 +211,9 @@ def api_photo():
         return jsonify({"ok": False, "error": "Fichier vide."}), 400
 
     raw = file.read()
-    if not raw:
-        return jsonify({"ok": False, "error": "Fichier vide."}), 400
+    ok, err = core.validate_image_upload(file.filename, raw)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
 
     started = time.time()
     try:
@@ -197,6 +226,7 @@ def api_photo():
 
 
 @app.route("/api/astronomy", methods=["POST"])
+@require_token
 def api_astronomy():
     data = request.get_json(silent=True) or {}
     lat = data.get("lat")
@@ -225,4 +255,7 @@ def uploads(filename):
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)
+    debug = os.environ.get("OSINT_HUB_DEBUG", "0") == "1"
+    if debug:
+        print("⚠️  MODE DEBUG ACTIVE (OSINT_HUB_DEBUG=1) : ne jamais exposer sur le réseau.")
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 5000)), debug=debug)

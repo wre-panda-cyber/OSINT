@@ -121,6 +121,8 @@
     </div>
     <span class="pill">🔍 {{ tools|length }} outils intégrés</span>
     <span class="pill">Ⓒ usage éthique & légal uniquement</span>
+    <input id="apiToken" type="password" placeholder="Jeton API (OSINT_HUB_TOKEN)"
+           style="max-width:230px;padding:6px 10px;font-size:12px" title="Jeton défini via la variable d'environnement OSINT_HUB_TOKEN">
   </div>
 </header>
 
@@ -272,6 +274,18 @@
 </footer>
 
 <script>
+/* API token (OSINT_HUB_TOKEN) entered by the local user, sent as X-API-Token */
+function apiToken(){ const el=document.getElementById('apiToken'); return el?el.value.trim():''; }
+async function apiFetch(url, opts){
+  opts=opts||{}; opts.headers=Object.assign({}, opts.headers||{}, {'X-API-Token': apiToken()});
+  const r=await fetch(url, opts);
+  if(r.status===401||r.status===503){
+    let msg='Jeton requis (définir OSINT_HUB_TOKEN au lancement).';
+    try{ const j=await r.clone().json(); if(j.error) msg=j.error; }catch(e){}
+    alert('Authentification: '+msg); throw new Error('auth');
+  }
+  return r;
+}
 const TOOLS = {{ tools|tojson }};
 const CATS = {{ categories|tojson }};
 let lastGps = null;
@@ -323,7 +337,7 @@ async function runSearch(){
   document.getElementById('resultsIntro').classList.add('hidden');
   const out=document.getElementById('results'); out.innerHTML='';
   try{
-    const r=await fetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const r=await apiFetch('/api/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const j=await r.json();
     if(!j.ok){ out.innerHTML=errBox(j.error||'Erreur'); return; }
     renderSearchResults(j.results);
@@ -529,7 +543,7 @@ document.getElementById('photoBtn').onclick=async()=>{
   const out=document.getElementById('photoResults'); out.innerHTML='';
   const fd=new FormData(); fd.append('photo',photoData);
   try{
-    const r=await fetch('/api/photo',{method:'POST',body:fd}); const j=await r.json();
+    const r=await apiFetch('/api/photo',{method:'POST',body:fd}); const j=await r.json();
     if(!j.ok){ out.innerHTML=errBox(j.error); return; }
     renderPhoto(j.results);
   }catch(e){ out.innerHTML=errBox(e.message); }
@@ -565,7 +579,7 @@ document.getElementById('astroBtn').onclick=async()=>{
   const btn=document.getElementById('astroBtn'); btn.disabled=true; const old=btn.textContent; btn.innerHTML='<span class="spinner"></span> Calcul...';
   const out=document.getElementById('astroResults'); out.innerHTML='';
   try{
-    const r=await fetch('/api/astronomy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat,lon,date})});
+    const r=await apiFetch('/api/astronomy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({lat,lon,date})});
     const j=await r.json();
     if(!j.ok){ out.innerHTML=errBox(j.error); return; }
     renderAstro(j.results);
@@ -602,7 +616,7 @@ function renderAstro(a){
 let RUNNABLE=[]; let lastResults=null; let lastPhoto=null; let lastAstro=null;
 async function loadExternal(){
   try{
-    const t=await fetch('/api/tools').then(r=>r.json());
+    const t=await apiFetch('/api/tools').then(r=>r.json());
     RUNNABLE=t.runnable||[];
     const av=t.availability||{};
     const sel=document.getElementById('extTool'); sel.innerHTML='';
@@ -635,7 +649,7 @@ document.getElementById('extRun').onclick=async()=>{
   btn.innerHTML='<span class="spinner"></span> Exécution en cours...';
   const out=document.getElementById('extResults'); out.innerHTML='';
   try{
-    const r=await fetch('/api/external',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tool,value})});
+    const r=await apiFetch('/api/external',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tool,value})});
     const j=await r.json();
     renderExternal(j.results);
     if(j.ok){ lastResults = lastResults || {}; lastResults.external = lastResults.external || {}; lastResults.external[tool]=j.results; }
@@ -701,12 +715,12 @@ function downloadBlob(blob, filename){
   const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url);
 }
 document.getElementById('exportJson').onclick=async()=>{
-  const r=await fetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...exportPayload(),format:'json'})});
+  const r=await apiFetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...exportPayload(),format:'json'})});
   if(!r.ok){ alert('Échec export JSON'); return; }
   downloadBlob(await r.blob(),'osint_report.json');
 };
 document.getElementById('exportPdf').onclick=async()=>{
-  const r=await fetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...exportPayload(),format:'pdf'})});
+  const r=await apiFetch('/api/report',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...exportPayload(),format:'pdf'})});
   if(!r.ok){ const t=await r.text(); alert('Échec export PDF: '+t); return; }
   downloadBlob(await r.blob(),'osint_report.pdf');
 };
