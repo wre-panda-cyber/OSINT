@@ -120,7 +120,7 @@ def run_sherlock(username, timeout=120):
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         rc, out, err = _run(["sherlock", "--timeout", "8", "--print-found",
-                             "--no-color", "--folderoutput", td, username], timeout, cwd=td)
+                             "--no-color", "--folderoutput", td, "--", username], timeout, cwd=td)
     hits = _parse_sherlock(out)
     return {"ok": True, "available": True, "tool": "sherlock", "username": username,
             "returncode": rc, "accounts": hits, "count": len(hits),
@@ -137,7 +137,7 @@ def run_maigret(username, timeout=180):
     with tempfile.TemporaryDirectory() as td:
         rc, out, err = _run(
             ["maigret", "--no-color", "--timeout", "8", "--max-connections", "30",
-             "--no-progressbar", "--folderoutput", td, username],
+             "--no-progressbar", "--folderoutput", td, "--", username],
             timeout, cwd=td,
         )
     hits = _parse_maigret(out)
@@ -152,7 +152,7 @@ def run_holehe(email, timeout=120):
     if not _which("holehe"):
         return {"ok": False, "available": False, "tool": "holehe",
                 "error": "Holehe non installé (pip install holehe)"}
-    rc, out, err = _run(["holehe", "--only-used", "--no-color", email], timeout)
+    rc, out, err = _run(["holehe", "--only-used", "--no-color", "--", email], timeout)
     parsed = _parse_holehe(out)
     return {"ok": True, "available": True, "tool": "holehe", "email": email,
             "returncode": rc, "used_on": parsed["used_on"], "not_used": parsed["not_used"],
@@ -206,7 +206,7 @@ def run_socialscan(query, timeout=120):
                 "error": "socialscan non installé (pip install socialscan)"}
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        rc, out, err = _run(["socialscan", "--show-urls", "--available-only", query], timeout, cwd=td)
+        rc, out, err = _run(["socialscan", "--show-urls", "--available-only", "--", query], timeout, cwd=td)
     parsed = _parse_socialscan(out)
     return {"ok": True, "available": True, "tool": "socialscan", "query": query,
             "returncode": rc, "results": parsed, "count": len(parsed),
@@ -244,7 +244,7 @@ def run_dnstwist(domain, timeout=120):
     host = domain.replace("https://", "").replace("http://", "").split("/")[0].lstrip("www.")
     import tempfile
     with tempfile.TemporaryDirectory() as td:
-        rc, out, err = _run(["dnstwist", "-r", "-t", "5", host], timeout, cwd=td)
+        rc, out, err = _run(["dnstwist", "-r", "-t", "5", "--", host], timeout, cwd=td)
     parsed = _parse_dnstwist(out)
     return {"ok": True, "available": True, "tool": "dnstwist", "domain": host,
             "returncode": rc, "domains": parsed, "count": len(parsed),
@@ -298,7 +298,7 @@ def run_instaloader(username, timeout=60):
     with tempfile.TemporaryDirectory() as td:
         rc, out, err = _run(["instaloader", "--no-pictures", "--no-videos",
                              "--no-captions", "--no-metadata-json", "--dirname-pattern", td,
-                             username], timeout, cwd=td)
+                             "--", username], timeout, cwd=td)
     # exit code 0 with a profile dir => exists; non-zero with specific message
     exists = rc == 0
     return {"ok": True, "available": True, "tool": "instaloader", "username": username,
@@ -324,6 +324,10 @@ def availability():
 
 
 def run(tool_id, value):
+    value = (value or "").strip()
+    if value.startswith("-"):
+        return {"ok": False, "tool": tool_id,
+                "error": "Valeur rejetée : ne doit pas commencer par '-'."}
     dispatch = {
         "sherlock": run_sherlock,
         "maigret": run_maigret,
