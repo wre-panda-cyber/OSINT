@@ -9,6 +9,11 @@ et horaires des astres**.
 > « Démarrage rapide » ci-dessous), ouvrez **http://127.0.0.1:5000** dans votre navigateur.
 > Aucune interface n'est disponible directement sur GitHub.
 
+> **⚖️ Avertissement :** cet outil est destiné à un **usage éthique et légal uniquement** —
+> sources ouvertes et publiques, **sans contournement d'authentification** ; sont interdits
+> l'accès à des comptes, le scraping massif de données personnelles et tout usage contre
+> des particuliers. Lire la charte complète : [ETHIQUE.md](ETHIQUE.md).
+
 ## Fonctionnalités
 
 - 🔎 **Barre de recherche unique** : on renseigne un ou plusieurs critères (nom + prénom,
@@ -188,3 +193,7 @@ Cet outil agrège des sources publiques pour la **recherche défensive, la cyber
 et l'éducation**. Toute investigation ciblant des personnes physiques doit respecter le
 RGPD et la législation locale (consentement, finalité légitime, proportionnalité).
 Les auteurs déclinent toute responsabilité d'usage détourné.
+
+👉 Les règles complètes (sources autorisées, pratiques interdites, conformité RGPD) sont
+définies dans **[ETHIQUE.md](ETHIQUE.md)**. La liste des modules sensibles et leur niveau
+de risque figurent dans **[OSINT_REVIEW.md](OSINT_REVIEW.md)**.
