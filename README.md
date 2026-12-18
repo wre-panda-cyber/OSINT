@@ -57,9 +57,17 @@ et horaires des astres**.
 
 ```bash
 pip install -r requirements.txt
+# Jeton d'accès obligatoire pour toutes les routes /api/* (jamais dans le code) :
+export OSINT_HUB_TOKEN="$(openssl rand -hex 32)"   # ou toute autre valeur secrète
 python app.py
-# -> http://127.0.0.1:5000
+# -> http://127.0.0.1:5000   (interface locale uniquement, loopback)
 ```
+
+L'application écoute uniquement sur **127.0.0.1**, le mode `debug` est désactivé
+par défaut (`FLASK_DEBUG=1` pour le réactiver), et chaque appel aux routes `/api/*`
+doit porter le jeton `OSINT_HUB_TOKEN` (champ « Jeton API » dans l'interface, ou
+en-tête `X-API-Token` / `Authorization: Bearer …`). Les uploads photo sont limités
+à 10 Mo et doivent être des images (extension + magic bytes vérifiés).
 
 > Sur macOS, si le port 5000 est occupé (AirPlay Receiver), utilisez un autre port :
 > `PORT=5005 python app.py`

@@ -1,5 +1,6 @@
 """Shared helpers for input normalization and common formatting."""
 
+import os
 import re
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
@@ -36,6 +37,42 @@ def normalize_target(first_name="", last_name="", phone="", email="", website=""
         "username": username,
         "has_any": any([name_full, phone, email, website, username]),
     }
+
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+# Magic bytes (stdlib only) -> allowed extensions
+_IMAGE_MAGICS = [
+    (b"\x89PNG\r\n\x1a\n", {".png"}),
+    (b"\xff\xd8\xff", {".jpg", ".jpeg"}),
+    (b"GIF87a", {".gif"}),
+    (b"GIF89a", {".gif"}),
+    (b"BM", {".bmp"}),
+    (b"II*\x00", {".tif", ".tiff"}),
+    (b"MM\x00*", {".tif", ".tiff"}),
+]
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+def validate_image_upload(filename, raw, max_bytes=MAX_UPLOAD_BYTES):
+    """Validate an uploaded photo: size, extension and magic bytes.
+
+    Returns (ok, error_message). Pure stdlib (no PIL needed) so it can run
+    before the heavier EXIF pipeline and in tests.
+    """
+    if not raw:
+        return False, "Fichier vide."
+    if len(raw) > max_bytes:
+        return False, f"Fichier trop volumineux (max {max_bytes // (1024 * 1024)} Mo)."
+    ext = os.path.splitext(filename or "")[1].lower()
+    if ext not in _IMAGE_EXTS:
+        return False, f"Extension non autorisée: {ext or '(aucune)'}."
+    head = raw[:16]
+    is_webp = head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    is_image = is_webp or any(head.startswith(m) for m, _ in _IMAGE_MAGICS)
+    if not is_image:
+        return False, "Le fichier n'est pas une image reconnue (magic bytes)."
+    return True, ""
 
 
 def safe_get(url, timeout=8, headers=None, **kwargs):
