@@ -32,6 +32,13 @@
   .hero{margin:6px 0 18px}
   .hero h1{font-size:30px;margin:8px 0 4px;font-weight:800}
   .hero p{color:var(--muted);max-width:720px;line-height:1.5;margin:0}
+  .ethics-banner{
+    display:flex;gap:10px;align-items:flex-start;
+    background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.45);
+    color:#fde68a;border-radius:12px;padding:12px 14px;margin:0 0 18px;
+    font-size:13px;line-height:1.5;
+  }
+  .ethics-banner a{color:var(--warn);font-weight:700}
 
   /* central search card */
   .search-card{
@@ -116,6 +123,14 @@
 </header>
 
 <main>
+  <div class="ethics-banner">
+    <span>⚖️</span>
+    <div><b>Usage éthique &amp; légal uniquement.</b> Sources ouvertes et publiques, sans contournement
+    d'authentification ; jamais d'accès à des comptes, de scraping massif de données personnelles ni
+    d'usage contre des particuliers. Voir la charte :
+    <a href="https://github.com/wre-panda-cyber/OSINT/blob/main/ETHIQUE.md">ETHIQUE.md</a>.</div>
+  </div>
+
   <div class="hero">
     <h1>Un point central pour toute investigation OSINT</h1>
     <p>Renseignez un <b>nom / prénom</b>, un <b>numéro de téléphone</b>, une <b>adresse email</b>, un <b>site internet</b>,
