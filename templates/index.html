@@ -28,6 +28,11 @@
   header .tag{color:var(--muted);font-size:13px;margin-left:6px}
   header .right{margin-left:auto;display:flex;gap:10px;align-items:center}
   header .pill{font-size:12px;color:var(--muted);border:1px solid var(--border);padding:4px 10px;border-radius:999px}
+  .ethics-banner{
+    background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.45);
+    color:#fde68a;border-radius:10px;padding:8px 12px;font-size:13px;line-height:1.4;
+  }
+  .ethics-banner a{color:var(--warn);font-weight:700}
   main{max-width:1180px;margin:0 auto;padding:22px 22px 60px}
   .hero{margin:6px 0 18px}
   .hero h1{font-size:30px;margin:8px 0 4px;font-weight:800}
@@ -110,6 +115,10 @@
   <div class="logo">OSINT<span>·HUB</span></div>
   <div class="tag">plateforme centrale de recherche open-source</div>
   <div class="right">
+    <div class="ethics-banner" style="margin:0;padding:6px 10px;font-size:12px">
+      ⚖️ Usage éthique &amp; légal uniquement —
+      <a href="https://github.com/wre-panda-cyber/OSINT/blob/vibe/osint-hub-002524/ETHIQUE.md">ETHIQUE.md</a>
+    </div>
     <span class="pill">🔍 {{ tools|length }} outils intégrés</span>
     <span class="pill">Ⓒ usage éthique & légal uniquement</span>
   </div>
