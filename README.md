@@ -5,6 +5,11 @@ outils open-source de recherche par **nom / prénom**, **téléphone**, **email*
 **entreprise / dirigeant**, **upload de photos** (EXIF / GPS), et le **calcul des positions
 et horaires des astres**.
 
+> **⚖️ Avertissement éthique & légal :** sources ouvertes et publiques uniquement, **sans
+> contournement d'authentification**. Sont interdits : énumération de comptes, accès à des
+> comptes, scraping de réseaux sociaux / de données personnelles, et tout usage contre des
+> particuliers. Lire la charte complète : **[ETHIQUE.md](ETHIQUE.md)**.
+
 ## Fonctionnalités
 
 - 🔎 **Barre de recherche unique** : on renseigne un ou plusieurs critères (nom + prénom,
