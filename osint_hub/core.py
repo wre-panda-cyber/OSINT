@@ -2,6 +2,9 @@
 
 import os
 import re
+import threading
+import time
+from urllib.parse import urlparse
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 URL_RE = re.compile(r"^(https?://)?[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(/.*)?$")
@@ -75,15 +78,39 @@ def validate_image_upload(filename, raw, max_bytes=MAX_UPLOAD_BYTES):
     return True, ""
 
 
-def safe_get(url, timeout=8, headers=None, **kwargs):
-    """requests.get wrapper that never raises; returns (status, text|json, ok)."""
+# Per-host rate limiting + exponential backoff on 429/5xx.
+_host_lock = threading.Lock()
+_host_last = {}
+MIN_INTERVAL = float(os.environ.get("OSINT_HUB_MIN_INTERVAL", "0.5"))   # seconds between calls to the same host
+BACKOFF_BASE = float(os.environ.get("OSINT_HUB_BACKOFF_BASE", "1"))     # 1s, 2s, 4s...
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+
+
+def safe_get(url, timeout=8, headers=None, max_retries=2, **kwargs):
+    """requests.get wrapper that never raises; returns (status, text, ok).
+
+    Applies a per-host minimum interval (rate limit) and retries with
+    exponential backoff on 429/5xx responses.
+    """
     import requests
 
     hdrs = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"}
     if headers:
         hdrs.update(headers)
-    try:
-        resp = requests.get(url, timeout=timeout, headers=hdrs, **kwargs)
+    host = urlparse(url).netloc
+    attempt = 0
+    while True:
+        with _host_lock:
+            wait = _host_last.get(host, 0) + MIN_INTERVAL - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _host_last[host] = time.time()
+        try:
+            resp = requests.get(url, timeout=timeout, headers=hdrs, **kwargs)
+        except Exception as exc:  # noqa: BLE001
+            return None, str(exc), False
+        if resp.status_code in RETRY_STATUSES and attempt < max_retries:
+            time.sleep(BACKOFF_BASE * (2 ** attempt))
+            attempt += 1
+            continue
         return resp.status_code, resp.text, True
-    except Exception as exc:  # noqa: BLE001
-        return None, str(exc), False
