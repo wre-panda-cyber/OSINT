@@ -47,7 +47,8 @@ def run_jobs(jobs, max_workers=None, per_source_timeout=None, on_progress=None):
         if on_progress:
             on_progress(key, state)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as ex:
+    ex = concurrent.futures.ThreadPoolExecutor(max_workers=max_workers)
+    try:
         futs = {}
         for j in jobs:
             key = j["key"]
@@ -76,4 +77,7 @@ def run_jobs(jobs, max_workers=None, per_source_timeout=None, on_progress=None):
             except Exception as exc:  # noqa: BLE001
                 results[key] = {"module": j.get("module", key), "ok": False, "error": str(exc)}
                 set_state(key, "error")
+    finally:
+        # Do NOT wait for stragglers: a timed-out source must not block the response.
+        ex.shutdown(wait=False, cancel_futures=True)
     return results, states
